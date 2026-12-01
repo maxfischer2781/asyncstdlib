@@ -9,9 +9,8 @@ updates:
     cooldown:
       default-days: 7
     groups:
-      minor:
+      # combine minor and patch updates into one PR
+      minor-patches:
         update-types:
           - "minor"
-      patches:
-        update-types:
           - "patch"
