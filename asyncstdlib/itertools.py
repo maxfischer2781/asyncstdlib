@@ -276,7 +276,7 @@ async def islice(iterable: AnyIterable[T], *args: Optional[int]) -> AsyncIterato
     async with ScopedIter(iterable) as async_iter:
         # always consume the first ``start`` items, even if the slice is empty
         if start > 0:
-            async for _count, _ in aenumerate(_borrow(async_iter), start=1):
+            async for _count, _element in aenumerate(_borrow(async_iter), start=1):
                 if _count == start:
                     break
         if stop is None:
