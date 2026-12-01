@@ -81,6 +81,71 @@ async def test_merge_stdlib_pairs(
     )
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("async_key", [False, True])
+@sync
+async def test_merge_lt_only_keys(reverse: bool, async_key: bool) -> None:
+    """Ordering-equivalent keys preserve the source order without custom equality."""
+
+    class Key:
+        def __init__(self, value: int) -> None:
+            self.value = value
+
+        def __lt__(self, other: "Key") -> bool:
+            return self.value < other.value
+
+    def key(item: "tuple[int, str]") -> Key:
+        return Key(item[0])
+
+    samples = [
+        [(1, "first"), (1, "first again"), (2, "first")],
+        [(1, "second"), (2, "second")],
+        [(1, "third"), (2, "third")],
+    ]
+    samples = [
+        sorted(sample, key=lambda item: item[0], reverse=reverse) for sample in samples
+    ]
+    expected = sorted(
+        (item for sample in samples for item in sample),
+        key=lambda item: item[0],
+        reverse=reverse,
+    )
+    assert expected == await a.list(
+        a.merge(
+            *map(asyncify, samples),
+            key=awaitify(key) if async_key else key,
+            reverse=reverse,
+        )
+    )
+
+
+@sync
+async def test_merge_shared_key() -> None:
+    """Shared keys do not require less-than comparisons to resolve ties."""
+    key = object()
+    assert [1, 2, 3, 4] == await a.list(a.merge([1, 2], [3, 4], key=lambda item: key))
+
+
+@pytest.mark.parametrize("custom_first", [False, True])
+@sync
+async def test_merge_mixed_equality(custom_first: bool) -> None:
+    """Explicit equality is respected on either side of a key comparison."""
+
+    class Key:
+        def __lt__(self, other: "Key") -> bool:
+            return False
+
+    class CustomEquality(Key):
+        def __eq__(self, other: object) -> bool:
+            raise RuntimeError("key equality failed")
+
+    sources = [[Key()], [CustomEquality()]]
+    if custom_first:
+        sources.reverse()
+    with pytest.raises(RuntimeError, match="key equality failed"):
+        await a.list(a.merge(*sources))
+
+
 # Technically, merge requires pre-sorted input which excludes unorder'able items
 # Practically, `float` includes `nan` and data includes `float`
 NAN_MERGE_SAMPLES: "list[list[list[float]]]" = [
