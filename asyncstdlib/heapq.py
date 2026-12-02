@@ -138,9 +138,9 @@ async def merge(
     """
     a_key = awaitify(key) if key is not None else None
     # sortable iterators with position to ensure stable sort for ties
-    iter_heap: "list[tuple[_KeyIter[Any], int]]" = [
-        (itr, idx)
-        async for idx, itr in a_enumerate(
+    iter_heap: "list[_KeyIter[Any]]" = [
+        itr
+        async for _idx, itr in a_enumerate(
             _KeyIter[Any].from_iters(iterables, reverse, a_key)
         )
     ]
@@ -149,21 +149,21 @@ async def merge(
         # there are at least two iterators that need merging
         while len(iter_heap) > 1:
             while True:
-                itr, idx = iter_heap[0]
+                itr = iter_heap[0]
                 yield itr.head
                 if await itr.pull_head():
-                    _heapq.heapreplace(iter_heap, (itr, idx))
+                    _heapq.heapreplace(iter_heap, itr)
                 else:
                     _heapq.heappop(iter_heap)
                     break
         # there is only one iterator left, no need for merging
         if iter_heap:
-            itr, idx = iter_heap[0]
+            itr = iter_heap[0]
             yield itr.head
             async for item in itr.tail:
                 yield item
     finally:
-        for itr, _ in iter_heap:
+        for itr in iter_heap:
             if isinstance(itr.tail, ACloseable):
                 await itr.tail.aclose()
 
