@@ -101,11 +101,13 @@ class _KeyIter(Generic[LT]):
             return True
 
     def __lt__(self, other: _KeyIter[LT]) -> SupportsBool:
+        # equivalent of (key1, seq1) < (key2, seq2) check
+        # the `reverse` only dictates how keys are compared
         return (
             self.head_key < other.head_key
             if not self.reverse
             else other.head_key < self.head_key
-        )
+        ) or (self.head_key == other.head_key and self.seq < other.seq)
 
     # needed for tuple comparisons
     def __eq__(self, other: _KeyIter[LT]) -> bool:  # type: ignore[override]
