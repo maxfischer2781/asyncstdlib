@@ -16,7 +16,7 @@ from ._typing import AnyIterable, ACloseable, LT, T, SupportsBool
 
 
 class _KeyIter(Generic[LT]):
-    __slots__ = ("head", "tail", "reverse", "head_key", "key")
+    __slots__ = ("head", "tail", "reverse", "head_key", "key", "seq")
 
     @overload
     def __init__(
@@ -26,11 +26,18 @@ class _KeyIter(Generic[LT]):
         reverse: bool,
         head_key: LT,
         key: Callable[[T], Awaitable[LT]],
+        seq: int,
     ) -> None: ...
 
     @overload
     def __init__(
-        self, head: LT, tail: AsyncIterator[LT], reverse: bool, head_key: LT, key: None
+        self,
+        head: LT,
+        tail: AsyncIterator[LT],
+        reverse: bool,
+        head_key: LT,
+        key: None,
+        seq: int,
     ) -> None: ...
 
     def __init__(
@@ -40,12 +47,14 @@ class _KeyIter(Generic[LT]):
         reverse: bool,
         head_key: LT,
         key: Any,
+        seq: int,
     ) -> None:
         self.head = head
         self.head_key = head_key
         self.tail = tail
         self.key = key
         self.reverse = reverse
+        self.seq = seq
 
     @overload
     @classmethod
@@ -69,7 +78,7 @@ class _KeyIter(Generic[LT]):
         reverse: bool,
         key: Optional[Callable[[Any], Any]],
     ) -> "AsyncIterator[_KeyIter[Any]]":
-        for iterable in iterables:
+        for idx, iterable in enumerate(iterables):
             iterator = aiter(iterable)
             try:
                 head = await iterator.__anext__()
@@ -77,7 +86,7 @@ class _KeyIter(Generic[LT]):
                 pass
             else:
                 head_key = await key(head) if key is not None else head
-                yield cls(head, iterator, reverse, head_key, key)
+                yield cls(head, iterator, reverse, head_key, key, idx)
 
     async def pull_head(self) -> bool:
         """
