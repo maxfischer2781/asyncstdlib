@@ -10,7 +10,7 @@ from typing import (
 )
 import heapq as _heapq
 
-from .builtins import enumerate as a_enumerate, zip as a_zip
+from .builtins import zip as a_zip
 from ._core import aiter, awaitify, ScopedIter, borrow
 from ._typing import AnyIterable, ACloseable, LT, T, SupportsBool
 
@@ -109,10 +109,6 @@ class _KeyIter(Generic[LT]):
             else other.head_key < self.head_key
         ) or (self.head_key == other.head_key and self.seq < other.seq)
 
-    # needed for tuple comparisons
-    def __eq__(self, other: _KeyIter[LT]) -> bool:  # type: ignore[override]
-        return self.head_key == other.head_key
-
 
 async def merge(
     *iterables: AnyIterable[Any],
@@ -139,10 +135,7 @@ async def merge(
     a_key = awaitify(key) if key is not None else None
     # sortable iterators with position to ensure stable sort for ties
     iter_heap: "list[_KeyIter[Any]]" = [
-        itr
-        async for _idx, itr in a_enumerate(
-            _KeyIter[Any].from_iters(iterables, reverse, a_key)
-        )
+        itr async for itr in _KeyIter[Any].from_iters(iterables, reverse, a_key)
     ]
     try:
         _heapq.heapify(iter_heap)
