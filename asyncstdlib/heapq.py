@@ -168,6 +168,11 @@ class ReverseLT(Generic[LT]):
     def __lt__(self, other: ReverseLT[LT]) -> bool:
         return bool(other.key < self.key)
 
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, type(self)):
+            return NotImplemented
+        return self.key == other.key
+
 
 # Python's heapq provides a *min*-heap
 # When finding the n largest items, heapq tracks the *minimum* item still large enough.
@@ -181,23 +186,22 @@ async def _largest(
 ) -> "list[T]":
     ordered: Callable[[LT], LT] = ReverseLT if reverse else lambda x: x  # type: ignore
     async with ScopedIter(iterable) as iterator:
-        # assign an ordering to items to solve ties
-        order_sign = -1 if reverse else 1
+        # On ties, evict later items first and sort them last.
         n_heap = [
-            (ordered(await key(item)), index * order_sign, item)
+            (ordered(await key(item)), -index, item)
             async for index, item in a_zip(range(n), borrow(iterator))
         ]
         if not n_heap:
             return []
         _heapq.heapify(n_heap)
         worst_key = n_heap[0][0]
-        next_index = n * order_sign
+        next_index = -n
         async for item in iterator:
             item_key = ordered(await key(item))
             if worst_key < item_key:
                 _heapq.heapreplace(n_heap, (item_key, next_index, item))
                 worst_key = n_heap[0][0]
-                next_index += 1 * order_sign
+                next_index -= 1
         n_heap.sort(reverse=True)
     return [item for _, _, item in n_heap]
 

@@ -144,3 +144,20 @@ async def test_nlargest_stdlib_key(sample, n):
     assert heapq.nlargest(n, sample, key=lambda x: -x) == await a.nlargest(
         asyncify(sample), n, key=lambda x: -x
     )
+
+
+@pytest.mark.parametrize(
+    "select, async_select, better",
+    [(heapq.nlargest, a.nlargest, 2), (heapq.nsmallest, a.nsmallest, 0)],
+)
+@pytest.mark.parametrize("replacements", [0, 1, 2])
+@sync
+async def test_minmax_stable_key(select, async_select, better, replacements):
+    def key(pair):
+        return pair[0]
+
+    sample = [(1, "b"), (1, "a"), (1, "c"), (1, "d")]
+    sample += [(better, "f"), (better, "e")][:replacements]
+    assert select(3, sample, key=key) == await async_select(
+        asyncify(sample), 3, key=awaitify(key)
+    )
