@@ -1,4 +1,6 @@
 from typing import AsyncIterator
+import gc
+import weakref
 import itertools
 import sys
 import platform
@@ -338,6 +340,63 @@ async def test_tee():
     async with a.tee(asyncify(iterable), n=3) as iterators:
         for iterator in iterators:
             assert await a.list(iterator) == iterable
+
+
+@sync
+async def test_tee_closed_peer_does_not_read_from_live_siblings():
+    async with a.tee(range(3)) as (active, parent):
+        async with a.tee(parent, n=1) as (closed,):
+            assert await a.anext(active) == 0
+
+        assert await a.anext(closed, None) is None
+        async with a.tee(closed, n=1) as (child,):
+            assert await a.anext(child, None) is None
+        assert await a.list(active) == [1, 2]
+        assert await a.list(parent) == [0, 1, 2]
+
+
+@sync
+async def test_tee_closing_peer_releases_its_unread_buffer():
+    class Value:
+        pass
+
+    async def values():
+        yield Value()
+        yield Value()
+
+    async with a.tee(values()) as (first, second):
+        async with a.tee(second, n=1) as slow:
+            value = await a.anext(first)
+            reference = weakref.ref(value)
+            assert await a.anext(second) is value
+            del value
+            assert await a.anext(first) is await a.anext(second)
+
+        gc.collect()
+        assert reference() is None
+        assert await a.anext(slow[0], None) is None
+
+
+@sync
+async def test_tee_repeated_close_only_closes_source_once():
+    class Source:
+        close_count = 0
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise StopAsyncIteration
+
+        async def aclose(self):
+            self.close_count += 1
+
+    source = Source()
+    peers = a.tee(source)
+    await peers.aclose()
+    await peers.aclose()
+
+    assert source.close_count == 1
 
 
 @sync

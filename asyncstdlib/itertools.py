@@ -365,7 +365,7 @@ class TeePeer(Generic[T]):
     ) -> None:
         self._iterator = iterator
         self._lock = lock
-        self._buffer: _TeeNode[T] = buffer
+        self._buffer: Optional["_TeeNode[T]"] = buffer
         self._tee_peers = tee_peers
         self._tee_idx = _get_tee_index()
         self._tee_peers.add(self._tee_idx)
@@ -376,14 +376,18 @@ class TeePeer(Generic[T]):
     async def __anext__(self) -> T:
         # the buffer is a singly-linked list as [value, [value, [...]]] | []
         next_node = self._buffer
+        if next_node is None:
+            raise StopAsyncIteration
         value: T
         # for any most advanced TeePeer, the node is just []
         # fetch the next value so we can mutate the node to [value, [...]]
         if not next_node:
             async with self._lock:
                 # Check if another peer produced an item while we were waiting for the lock
-                if not next_node:
+                if not next_node and self._buffer is not None:
                     await self._extend_buffer(next_node)
+            if self._buffer is None:
+                raise StopAsyncIteration
         # for any other TeePeer, the node is already some [value, [...]]
         value, self._buffer = next_node  # type: ignore
         return value
@@ -404,6 +408,9 @@ class TeePeer(Generic[T]):
             next_node[:] = next_value, []
 
     async def aclose(self) -> None:
+        if self._buffer is None:
+            return
+        self._buffer = None
         self._tee_peers.discard(self._tee_idx)
         if not self._tee_peers and isinstance(self._iterator, ACloseable):
             await self._iterator.aclose()
@@ -461,7 +468,10 @@ class Tee(Generic[T]):
     ):
         buffer: _TeeNode[T]
         peers: set[int]
-        if not isinstance(iterable, TeePeer):
+        if (
+            not isinstance(iterable, TeePeer)
+            or iterable._buffer is None  # pyright: ignore[reportPrivateUsage]
+        ):
             iterator = aiter(iterable)
             buffer = []
             peers = set()
