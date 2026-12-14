@@ -169,7 +169,7 @@ class ReverseLT(Generic[LT]):
         return bool(other.key < self.key)
 
     def __eq__(self, other: object) -> bool:
-        if not isinstance(other, type(self)):
+        if not isinstance(other, ReverseLT):
             return NotImplemented
         return self.key == other.key
 
@@ -186,7 +186,9 @@ async def _largest(
 ) -> "list[T]":
     ordered: Callable[[LT], LT] = ReverseLT if reverse else lambda x: x  # type: ignore
     async with ScopedIter(iterable) as iterator:
-        # On ties, evict later items first and sort them last.
+        # assign an ordering to items to solve ties:
+        # earlier items get a larger tie-breaker, so they are kept
+        # in the heap and sorted first among equal keys
         n_heap = [
             (ordered(await key(item)), -index, item)
             async for index, item in a_zip(range(n), borrow(iterator))

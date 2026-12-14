@@ -147,17 +147,19 @@ async def test_nlargest_stdlib_key(sample, n):
 
 
 @pytest.mark.parametrize(
-    "select, async_select, better",
+    "select, async_select, better_key",
     [(heapq.nlargest, a.nlargest, 2), (heapq.nsmallest, a.nsmallest, 0)],
 )
-@pytest.mark.parametrize("replacements", [0, 1, 2])
+@pytest.mark.parametrize("added_better_items", [0, 1, 2])
 @sync
-async def test_minmax_stable_key(select, async_select, better, replacements):
+async def test_minmax_stable_key(select, async_select, better_key, added_better_items):
+    # better_key beats the tied key 1 for the respective selection;
+    # added_better_items of them are appended to the tied sample
     def key(pair):
         return pair[0]
 
     sample = [(1, "b"), (1, "a"), (1, "c"), (1, "d")]
-    sample += [(better, "f"), (better, "e")][:replacements]
+    sample += [(better_key, "f"), (better_key, "e")][:added_better_items]
     assert select(3, sample, key=key) == await async_select(
         asyncify(sample), 3, key=awaitify(key)
     )
