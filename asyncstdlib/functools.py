@@ -74,7 +74,7 @@ class _FutureCachedPropertyValue(Generic[R, T]):
     produced, all tasks are unblocked and given the same, single value.
     """
 
-    __slots__ = ("_func", "_instance", "_name", "_lock")
+    __slots__ = ("_func", "_instance", "_name", "_lock", "_cached_value")
 
     def __init__(
         self,
@@ -87,6 +87,7 @@ class _FutureCachedPropertyValue(Generic[R, T]):
         self._instance = instance
         self._name = name
         self._lock = lock
+        self._cached_value: Optional[AwaitableValue[R]] = None
 
     def __await__(self) -> Generator[None, None, R]:
         return self._await_impl().__await__()
@@ -122,7 +123,12 @@ class _FutureCachedPropertyValue(Generic[R, T]):
 
     async def _get_attribute(self) -> R:
         value = await self._func(self._instance)
-        self._instance.__dict__[self._name] = AwaitableValue(value)
+        cache = self._instance.__dict__
+        stored = cache.get(self._name)
+        # Only update the placeholder or the result of another getter started
+        # from the same placeholder. Deletion gives later lookups a new one.
+        if stored is self or (stored is not None and stored is self._cached_value):
+            self._cached_value = cache[self._name] = AwaitableValue(value)
         return value
 
     def __repr__(self) -> str:
@@ -204,7 +210,9 @@ def cached_property(
     subsequent uses of the attribute with ``await`` provide the cached value,
     without executing the method again.
     The cached value can be cleared using ``del``, in which case the next
-    access will recompute the value using the wrapped method.
+    access will recompute the value using the wrapped method. Getters already
+    in progress still return their results to their callers. Only getters
+    started for the current cache entry can update the cached value.
 
     .. code-block:: python3
 
