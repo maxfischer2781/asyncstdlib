@@ -114,6 +114,36 @@ async def test_cache_property_lock_deletion():
     assert (await val.cached) == 12  # first value fetch after deletion
 
 
+@pytest.mark.parametrize("lock", [None, Lock])
+@sync
+async def test_cache_property_invalidation_keeps_refreshed_value(lock):
+    decorator = a.cached_property if lock is None else a.cached_property(lock)
+
+    class Resource:
+        value = "old"
+
+        @decorator
+        async def cached(self):
+            value = self.value
+            if value == "old":
+                await Switch()
+            return value
+
+    resource = Resource()
+
+    async def fetch_old():
+        assert await resource.cached == "old"
+
+    async def refresh():
+        del resource.cached
+        resource.value = "new"
+        assert await resource.cached == "new"
+
+    await Schedule(fetch_old(), refresh())
+    await Switch()  # let the original getter finish after the refresh
+    assert await resource.cached == "new"
+
+
 @sync
 async def test_reduce():
     async def reduction(x, y):
