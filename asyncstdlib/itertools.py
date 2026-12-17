@@ -359,16 +359,17 @@ class TeePeer(Generic[T]):
     def __init__(
         self,
         iterator: AsyncIterator[T],
-        buffer: "_TeeNode[T]",
+        buffer: "Optional[_TeeNode[T]]",
         lock: AsyncContextManager[Any],
         tee_peers: "set[int]",
     ) -> None:
         self._iterator = iterator
         self._lock = lock
-        self._buffer: _TeeNode[T] = buffer
+        self._buffer: "Optional[_TeeNode[T]]" = buffer
         self._tee_peers = tee_peers
         self._tee_idx = _get_tee_index()
-        self._tee_peers.add(self._tee_idx)
+        if buffer is not None:
+            self._tee_peers.add(self._tee_idx)
 
     def __aiter__(self):
         return self
@@ -376,6 +377,8 @@ class TeePeer(Generic[T]):
     async def __anext__(self) -> T:
         # the buffer is a singly-linked list as [value, [value, [...]]] | []
         next_node = self._buffer
+        if next_node is None:
+            raise StopAsyncIteration
         value: T
         # for any most advanced TeePeer, the node is just []
         # fetch the next value so we can mutate the node to [value, [...]]
@@ -385,7 +388,11 @@ class TeePeer(Generic[T]):
                 if not next_node:
                     await self._extend_buffer(next_node)
         # for any other TeePeer, the node is already some [value, [...]]
-        value, self._buffer = next_node  # type: ignore
+        following_node: _TeeNode[T]
+        value, following_node = next_node  # type: ignore
+        # An in-flight read can finish after aclose has detached this peer.
+        if self._buffer is not None:
+            self._buffer = following_node
         return value
 
     async def _extend_buffer(self, next_node: "_TeeNode[T]") -> None:
@@ -404,6 +411,7 @@ class TeePeer(Generic[T]):
             next_node[:] = next_value, []
 
     async def aclose(self) -> None:
+        self._buffer = None
         self._tee_peers.discard(self._tee_idx)
         if not self._tee_peers and isinstance(self._iterator, ACloseable):
             await self._iterator.aclose()
@@ -459,16 +467,20 @@ class Tee(Generic[T]):
         *,
         lock: Optional[AsyncContextManager[Any]] = None,
     ):
-        buffer: _TeeNode[T]
+        buffer: Optional[_TeeNode[T]]
         peers: set[int]
         if not isinstance(iterable, TeePeer):
             iterator = aiter(iterable)
             buffer = []
             peers = set()
         else:
-            iterator = iterable._iterator  # pyright: ignore[reportPrivateUsage]
             buffer = iterable._buffer  # pyright: ignore[reportPrivateUsage]
-            peers = iterable._tee_peers  # pyright: ignore[reportPrivateUsage]
+            if buffer is None:
+                iterator = aiter(())
+                peers = set()
+            else:
+                iterator = iterable._iterator  # pyright: ignore[reportPrivateUsage]
+                peers = iterable._tee_peers  # pyright: ignore[reportPrivateUsage]
         self._children = tuple(
             TeePeer(
                 iterator,
