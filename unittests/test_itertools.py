@@ -343,44 +343,60 @@ async def test_tee():
 
 
 @sync
-async def test_tee_closed_peer_does_not_read_from_live_siblings():
-    async with a.tee(range(3)) as (active, parent):
-        async with a.tee(parent, n=1) as (closed,):
-            assert await a.anext(active) == 0
+async def test_tee_closed_sibling_stops_while_the_other_can_advance():
+    async with a.tee(range(3)) as (active, closed):
+        assert await a.anext(active) == 0
+        await closed.aclose()
 
-        assert await a.anext(closed, None) is None
-        async with a.tee(closed, n=1) as (child,):
-            assert await a.anext(child, None) is None
+        with pytest.raises(StopAsyncIteration):
+            await a.anext(closed)
         assert await a.list(active) == [1, 2]
-        assert await a.list(parent) == [0, 1, 2]
 
 
 @sync
-async def test_tee_closing_peer_releases_its_unread_buffer():
+async def test_tee_of_closed_peer_is_already_closed():
+    class UnusedLock:
+        async def __aenter__(self):
+            pytest.fail("a closed peer should not need to acquire the lock")
+
+        async def __aexit__(self, *exc):
+            pass
+
+    async with a.tee(range(3)) as (active, closed):
+        await closed.aclose()
+
+        async with a.tee(closed, n=1, lock=UnusedLock()) as (child,):
+            with pytest.raises(StopAsyncIteration):
+                await a.anext(child)
+        assert await a.list(active) == [0, 1, 2]
+
+
+@sync
+async def test_tee_closed_peer_releases_unread_objects_while_still_referenced():
     class Value:
         pass
 
-    async def values():
-        yield Value()
-        yield Value()
+    class Source:
+        def __aiter__(self):
+            return self
 
-    async with a.tee(values()) as (first, second):
-        async with a.tee(second, n=1) as slow:
-            value = await a.anext(first)
-            reference = weakref.ref(value)
-            assert await a.anext(second) is value
-            del value
-            assert await a.anext(first) is await a.anext(second)
+        async def __anext__(self):
+            return Value()
 
+    async with a.tee(Source()) as (active, slow):
+        pending = weakref.ref(await a.anext(active))
         gc.collect()
-        assert reference() is None
-        assert await a.anext(slow[0], None) is None
+        assert pending() is not None
+
+        await slow.aclose()
+        gc.collect()
+        assert pending() is None
 
 
 @sync
-async def test_tee_repeated_close_only_closes_source_once():
+async def test_tee_source_close_can_be_retried_after_failure():
     class Source:
-        close_count = 0
+        close_attempts = 0
 
         def __aiter__(self):
             return self
@@ -389,14 +405,36 @@ async def test_tee_repeated_close_only_closes_source_once():
             raise StopAsyncIteration
 
         async def aclose(self):
-            self.close_count += 1
+            self.close_attempts += 1
+            if self.close_attempts == 1:
+                raise RuntimeError("close interrupted")
 
     source = Source()
-    peers = a.tee(source)
-    await peers.aclose()
-    await peers.aclose()
+    peers = a.tee(source, n=1)
+    with pytest.raises(RuntimeError, match="close interrupted"):
+        await peers.aclose()
 
-    assert source.close_count == 1
+    await peers.aclose()
+    assert source.close_attempts == 2
+
+
+@sync
+async def test_tee_in_flight_read_finishes_without_reopening_closed_peer():
+    async def items():
+        await Switch()
+        yield 0
+
+    async def read(peer):
+        assert await a.anext(peer) == 0
+
+    async with a.tee(items()) as (active, closing):
+        await Schedule(read(closing))
+        await closing.aclose()
+        await Switch()
+
+        with pytest.raises(StopAsyncIteration):
+            await a.anext(closing)
+        assert await a.list(active) == [0]
 
 
 @sync
